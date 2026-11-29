@@ -1,0 +1,163 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLookupTMDBMatchesTitleAndYearAndReturnsArtwork(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/search/movie" {
+			t.Errorf("got path %q, want /search/movie", r.URL.Path)
+		}
+		if r.URL.Query().Get("query") != "A.Film!" {
+			t.Errorf("unexpected TMDB search query: %v", r.URL.Query())
+		}
+		if _, includesYear := r.URL.Query()["year"]; includesYear {
+			t.Errorf("search was unexpectedly restricted by year: %v", r.URL.Query())
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected Authorization header %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[
+			{"title":"A Film","original_title":"A Film","release_date":"2020-01-01","overview":"Further away"},
+			{"title":"A Film","original_title":"A Film","release_date":"2024-03-04","overview":"A quiet drama","poster_path":"/poster.jpg","backdrop_path":"/backdrop.jpg"}
+		]}`))
+	}))
+	defer server.Close()
+
+	metadata, found, err := lookupTMDB(context.Background(), server.Client(), server.URL, "test-token", Movie{
+		Title: "A.Film!",
+		Year:  "2023",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatal("expected a matching movie")
+	}
+	if metadata.Overview != "A quiet drama" || metadata.Year != "2024" {
+		t.Errorf("unexpected metadata: %+v", metadata)
+	}
+	if metadata.PosterURL != "https://image.tmdb.org/t/p/w500/poster.jpg" {
+		t.Errorf("unexpected poster URL %q", metadata.PosterURL)
+	}
+	if metadata.BackdropURL != "https://image.tmdb.org/t/p/w1280/backdrop.jpg" {
+		t.Errorf("unexpected backdrop URL %q", metadata.BackdropURL)
+	}
+}
+
+func TestLookupTMDBDoesNotMatchDifferentTitles(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"title":"Different Film","original_title":"Different Film","release_date":"2022-01-01"}]}`))
+	}))
+	defer server.Close()
+
+	_, found, err := lookupTMDB(context.Background(), server.Client(), server.URL, "test-token", Movie{
+		Title: "A Film",
+		Year:  "2022",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found {
+		t.Fatal("unexpected title match")
+	}
+}
+
+func TestLookupTMDBFallsBackToTVSearch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, includesYear := r.URL.Query()["year"]; includesYear {
+			t.Errorf("search was unexpectedly restricted by year: %v", r.URL.Query())
+		}
+		switch r.URL.Path {
+		case "/search/movie":
+			_, _ = w.Write([]byte(`{"results":[]}`))
+		case "/search/tv":
+			if r.URL.Query().Get("query") != "Moving" {
+				t.Errorf("unexpected TV search query: %v", r.URL.Query())
+			}
+			_, _ = w.Write([]byte(`{"results":[{"name":"Moving","original_name":"Moving","first_air_date":"2023-02-05","overview":"A superpowered family","poster_path":"/moving.jpg"}]}`))
+		default:
+			t.Errorf("unexpected TMDB search path %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	metadata, found, err := lookupTMDB(context.Background(), server.Client(), server.URL, "test-token", Movie{
+		Title: "Moving",
+		Year:  "2023",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || metadata.Title != "Moving" || metadata.Year != "2023" {
+		t.Fatalf("unexpected TV metadata result: found=%v metadata=%+v", found, metadata)
+	}
+	if metadata.Overview != "A superpowered family" {
+		t.Errorf("unexpected TV overview %q", metadata.Overview)
+	}
+}
+
+func TestRefreshMetadataRequiresReadAccessToken(t *testing.T) {
+	t.Setenv("TMDB_READ_ACCESS_TOKEN", "")
+	app := NewApp()
+	_, err := app.RefreshMetadata()
+	if err == nil {
+		t.Fatal("RefreshMetadata succeeded without a TMDB token")
+	}
+}
+
+func TestTMDBTokenCanBeConfiguredInMemory(t *testing.T) {
+	t.Setenv("TMDB_READ_ACCESS_TOKEN", "")
+	app := NewApp()
+	if app.HasTMDBToken() {
+		t.Fatal("unexpected TMDB token")
+	}
+	if err := app.SetTMDBToken("  test-token  "); err != nil {
+		t.Fatal(err)
+	}
+	if !app.HasTMDBToken() {
+		t.Fatal("configured token was not available in memory")
+	}
+}
+
+func TestRefreshMetadataCachesResultsAndUpdatesMovies(t *testing.T) {
+	t.Setenv("TMDB_READ_ACCESS_TOKEN", "test-token")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"title":"A Film","original_title":"A Film","release_date":"2022-03-04","overview":"A quiet drama","poster_path":"/poster.jpg"}]}`))
+	}))
+	defer server.Close()
+
+	app := NewApp()
+	app.tmdbAPIURL = server.URL
+	app.movies = []Movie{{ID: "film-id", Title: "A Film", Year: "2022"}}
+	result, err := app.RefreshMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Updated != 1 || result.Unmatched != 0 {
+		t.Fatalf("unexpected refresh counts: %+v", result)
+	}
+	if len(result.Movies) != 1 || result.Movies[0].Overview != "A quiet drama" {
+		t.Fatalf("metadata was not applied to movie: %+v", result.Movies)
+	}
+	if result.Movies[0].PosterURL != "https://image.tmdb.org/t/p/w500/poster.jpg" {
+		t.Fatalf("unexpected movie poster URL %q", result.Movies[0].PosterURL)
+	}
+	cachePath, err := app.metadataPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Clean(cachePath)); err != nil {
+		t.Fatalf("metadata cache was not written: %v", err)
+	}
+}

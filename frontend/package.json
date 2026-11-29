@@ -1,0 +1,9 @@
+{
+  "name": "local-cinema-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node -e \"console.log('Static frontend is ready')\"",
+    "dev": "node dev-server.cjs"
+  }
+}

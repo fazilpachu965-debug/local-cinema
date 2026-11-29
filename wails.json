@@ -1,0 +1,15 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "localcinema",
+  "outputfilename": "Local Cinema",
+  "build:tags": "webkit2_41",
+  "frontend:dir": "frontend",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "http://127.0.0.1:34116",
+  "author": {
+    "name": "Local Cinema",
+    "email": ""
+  }
+}
