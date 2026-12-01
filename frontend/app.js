@@ -51,6 +51,17 @@ function setStatus(message, isError = false) {
   $(".status-dot").style.background = isError ? "#ff947c" : "";
 }
 
+function selectRandomFeatured(movies) {
+  if (!Array.isArray(movies) || movies.length === 0) return null;
+  const previousID = readStorage("local-cinema-featured", null);
+  const candidates = movies.length > 1
+    ? movies.filter((movie) => movie.id !== previousID)
+    : movies;
+  const featured = candidates[Math.floor(Math.random() * candidates.length)];
+  localStorage.setItem("local-cinema-featured", JSON.stringify(featured.id));
+  return featured;
+}
+
 function posterMarkup(movie, index, large = false) {
   const accent = palette[index % palette.length];
   const fallback = `<div class="poster-placeholder" style="--poster-accent:${accent}"><span>${escapeHTML(movie.title)}</span></div>`;
@@ -275,7 +286,7 @@ async function moveToTrash(movie) {
   try {
     state.movies = await safeCall("MoveToTrash", movie.id);
     state.trash = await safeCall("ListTrash");
-    state.featured = state.movies[0] || null;
+    state.featured = selectRandomFeatured(state.movies);
     renderGenreFilters();
     renderHero();
     render();
@@ -289,7 +300,7 @@ async function restoreTrash(id) {
   try {
     state.trash = await safeCall("RestoreFromTrash", id);
     state.movies = await safeCall("ListMovies");
-    state.featured = state.movies[0] || null;
+    state.featured = selectRandomFeatured(state.movies);
     renderGenreFilters();
     renderHero();
     render();
@@ -395,7 +406,7 @@ async function loadLibrary(method = "ListMovies") {
     const movies = await safeCall(method);
     state.movies = Array.isArray(movies) ? movies : [];
     state.trash = await safeCall("ListTrash");
-    state.featured = state.movies.find((movie) => !state.watched[movie.id]) || state.movies[0] || null;
+    state.featured = selectRandomFeatured(state.movies);
     renderGenreFilters();
     renderHero();
     render();
@@ -421,7 +432,7 @@ async function updateOnlineDetails() {
     setStatus("Searching TMDB for matching posters and details…");
     const result = await safeCall("RefreshMetadata");
     state.movies = result.movies;
-    state.featured = state.movies.find((movie) => !state.watched[movie.id]) || state.movies[0] || null;
+    state.featured = selectRandomFeatured(state.movies);
     renderGenreFilters();
     renderHero();
     render();
@@ -429,7 +440,7 @@ async function updateOnlineDetails() {
   } catch (error) {
     try {
       state.movies = await safeCall("ListMovies");
-      state.featured = state.movies.find((movie) => !state.watched[movie.id]) || state.movies[0] || null;
+      state.featured = selectRandomFeatured(state.movies);
       renderHero();
       render();
     } catch (listError) {
@@ -447,7 +458,7 @@ function chooseFolder() {
   safeCall("ChooseFolder").then(async (movies) => {
     if (!movies) return;
     state.movies = movies;
-    state.featured = state.movies[0] || null;
+    state.featured = selectRandomFeatured(state.movies);
     state.trash = await safeCall("ListTrash");
     renderGenreFilters();
     renderHero();
