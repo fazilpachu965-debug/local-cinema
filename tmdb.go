@@ -21,11 +21,14 @@ const (
 )
 
 type movieMetadata struct {
-	Title       string `json:"title"`
-	Year        string `json:"year"`
-	Overview    string `json:"overview"`
-	PosterURL   string `json:"posterUrl"`
-	BackdropURL string `json:"backdropUrl"`
+	Title       string   `json:"title"`
+	Year        string   `json:"year"`
+	Overview    string   `json:"overview"`
+	PosterURL   string   `json:"posterUrl"`
+	BackdropURL string   `json:"backdropUrl"`
+	Genres      []string `json:"genres"`
+	Cast        []string `json:"cast"`
+	Crew        []string `json:"crew"`
 }
 
 type MetadataRefreshResult struct {
@@ -35,6 +38,7 @@ type MetadataRefreshResult struct {
 }
 
 type tmdbSearchMovie struct {
+	ID             int64  `json:"id"`
 	Title          string `json:"title"`
 	OriginalName   string `json:"original_title"`
 	Name           string `json:"name"`
@@ -50,17 +54,21 @@ type tmdbSearchResponse struct {
 	Results []tmdbSearchMovie `json:"results"`
 }
 
-func (a *App) HasTMDBToken() bool {
-	return strings.TrimSpace(a.tmdbToken) != "" || strings.TrimSpace(os.Getenv("TMDB_READ_ACCESS_TOKEN")) != ""
+type tmdbNamed struct {
+	ID   int64       `json:"id"`
+	Name string      `json:"name"`
+	Job  string      `json:"job"`
+	Jobs []tmdbNamed `json:"jobs"`
 }
 
-func (a *App) SetTMDBToken(token string) error {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return errors.New("enter a TMDB Read Access Token")
-	}
-	a.tmdbToken = token
-	return nil
+type tmdbDetails struct {
+	Genres []tmdbNamed `json:"genres"`
+	Cast   []tmdbNamed `json:"cast"`
+	Crew   []tmdbNamed `json:"crew"`
+}
+
+func (a *App) HasTMDBToken() bool {
+	return strings.TrimSpace(a.tmdbToken) != "" || strings.TrimSpace(os.Getenv("TMDB_READ_ACCESS_TOKEN")) != ""
 }
 
 func lookupTMDB(ctx context.Context, client *http.Client, baseURL, token string, movie Movie) (movieMetadata, bool, error) {
@@ -137,13 +145,20 @@ func lookupTMDB(ctx context.Context, client *http.Client, baseURL, token string,
 			if len(best.ReleaseDate) >= 4 {
 				year = best.ReleaseDate[:4]
 			}
-			return movieMetadata{
+			metadata := movieMetadata{
 				Title:       best.Title,
 				Year:        year,
 				Overview:    best.Overview,
 				PosterURL:   tmdbImage(best.PosterPath, "w500"),
 				BackdropURL: tmdbImage(best.BackdropPath, "w1280"),
-			}, true, nil
+			}
+			genres, cast, crew, err := lookupTMDBPeople(ctx, client, baseURL, token, best.ID, searchType)
+			if err == nil {
+				metadata.Genres = genres
+				metadata.Cast = cast
+				metadata.Crew = crew
+			}
+			return metadata, true, nil
 		}
 	}
 	return movieMetadata{}, false, nil
@@ -182,6 +197,75 @@ func tmdbImage(path, size string) string {
 	return tmdbImageURL + "/" + size + path
 }
 
+func tmdbRequestJSON(ctx context.Context, client *http.Client, endpoint, token string, target interface{}) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Accept", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("TMDB returned HTTP %d", response.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(target)
+}
+
+func lookupTMDBPeople(ctx context.Context, client *http.Client, baseURL, token string, id int64, searchType string) ([]string, []string, []string, error) {
+	if id == 0 {
+		return nil, nil, nil, nil
+	}
+	detailsURL := strings.TrimRight(baseURL, "/") + "/" + searchType + "/" + fmt.Sprintf("%d", id)
+	var details struct {
+		Genres []tmdbNamed `json:"genres"`
+	}
+	if err := tmdbRequestJSON(ctx, client, detailsURL, token, &details); err != nil {
+		return nil, nil, nil, err
+	}
+	creditsPath := "/credits"
+	if searchType == "tv" {
+		creditsPath = "/aggregate_credits"
+	}
+	var credits tmdbDetails
+	if err := tmdbRequestJSON(ctx, client, detailsURL+creditsPath, token, &credits); err != nil {
+		return nil, nil, nil, err
+	}
+	genres := make([]string, 0, len(details.Genres))
+	for _, genre := range details.Genres {
+		genres = append(genres, genre.Name)
+	}
+	cast := make([]string, 0, len(credits.Cast))
+	for index, person := range credits.Cast {
+		if index == 12 {
+			break
+		}
+		cast = append(cast, person.Name)
+	}
+	crewSet := make(map[string]bool)
+	crew := make([]string, 0)
+	for _, person := range credits.Crew {
+		jobs := person.Jobs
+		if len(jobs) == 0 {
+			jobs = []tmdbNamed{{Job: person.Job}}
+		}
+		for _, job := range jobs {
+			jobName := job.Job
+			if jobName == "Director" || jobName == "Producer" || jobName == "Writer" ||
+				jobName == "Screenplay" || jobName == "Creator" || jobName == "Executive Producer" {
+				if !crewSet[person.Name] {
+					crewSet[person.Name] = true
+					crew = append(crew, person.Name)
+				}
+			}
+		}
+	}
+	return genres, cast, crew, nil
+}
+
 func (a *App) RefreshMetadata() (MetadataRefreshResult, error) {
 	token := strings.TrimSpace(a.tmdbToken)
 	if token == "" {
@@ -194,7 +278,8 @@ func (a *App) RefreshMetadata() (MetadataRefreshResult, error) {
 	result := MetadataRefreshResult{}
 	client := &http.Client{Timeout: 15 * time.Second}
 	for index, movie := range a.movies {
-		if _, cached := a.metadata[movie.ID]; cached {
+		if cached, exists := a.metadata[movie.ID]; exists &&
+			len(cached.Genres) > 0 && len(cached.Cast) > 0 && len(cached.Crew) > 0 {
 			continue
 		}
 		metadata, found, err := lookupTMDB(context.Background(), client, a.tmdbAPIURL, token, movie)

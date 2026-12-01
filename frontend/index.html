@@ -19,6 +19,7 @@
         <nav class="main-nav" aria-label="Main navigation">
           <button class="nav-link active" data-view="discover">Discover</button>
           <button class="nav-link" data-view="my-list">My list <span class="list-count" id="list-count"></span></button>
+          <button class="nav-link" data-view="trash">Trash</button>
         </nav>
         <div class="top-actions">
           <label class="search-box">
@@ -32,9 +33,6 @@
           <button class="metadata-button" id="fetch-metadata" title="Fetch posters and descriptions from TMDB">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" fill="currentColor"/></svg>
             <span>Online details</span>
-          </button>
-          <button class="icon-button" id="change-token" title="Set or change TMDB token" aria-label="Set or change TMDB token">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M14.5 6.5a4 4 0 1 0-5.7 5.6l-4.3 4.3V20h3.6v-2.3h2.3v-2.3h2.3l1-1a4 4 0 0 0 .8-7.9Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="13" cy="8" r="1" fill="currentColor"/></svg>
           </button>
           <button class="folder-button" id="choose-folder"><span class="folder-icon">⌂</span><span>Library folder</span></button>
         </div>
@@ -112,6 +110,7 @@
           <h2 id="modal-title"></h2>
           <div class="details-meta" id="details-meta"></div>
           <p class="details-description" id="details-description"></p>
+          <div class="details-credits" id="details-credits"></div>
           <div class="details-file" id="details-file"></div>
           <div class="details-actions">
             <button class="button button-primary" id="details-play">
@@ -123,18 +122,6 @@
       </div>
     </div>
 
-    <div class="modal-backdrop hidden" id="token-modal" role="dialog" aria-modal="true" aria-labelledby="token-title">
-      <form class="token-dialog" id="token-form">
-        <button class="modal-close" id="close-token" type="button" aria-label="Close token prompt">×</button>
-        <div class="section-overline">OPTIONAL ONLINE LOOKUP</div>
-        <h2 id="token-title">Connect to TMDB</h2>
-        <p>Enter your TMDB API Read Access Token to find posters and movie overviews.</p>
-        <label for="tmdb-token">Read Access Token</label>
-        <input id="tmdb-token" type="password" autocomplete="off" spellcheck="false" required />
-        <div class="token-note">Kept only in memory for this session; it is not saved to disk.</div>
-        <button class="button button-primary" id="token-submit" type="submit">Continue</button>
-      </form>
-    </div>
 
     <div class="player-backdrop hidden" id="player-modal" role="dialog" aria-modal="true" aria-label="Movie player">
       <div class="player-top"><div><span class="player-brand">LOCAL<span>CINEMA</span></span><span class="player-title" id="player-title"></span></div><button class="modal-close player-close" id="close-player" aria-label="Close player">×</button></div>

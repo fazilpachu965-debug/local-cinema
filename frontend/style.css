@@ -134,6 +134,9 @@ kbd { color: #798291; border: 1px solid var(--line); padding: 0 5px; border-radi
 .details-copy h2 { margin: 9px 0 12px; font: 800 31px/1.1 Manrope, sans-serif; letter-spacing: -1.1px; }
 .details-meta { display: flex; align-items: center; gap: 9px; color: #c0c6ce; font-size: 11px; }
 .details-description { color: #929ba8; font-size: 12px; line-height: 1.75; margin: 25px 0 17px; }
+.details-credits { display: grid; gap: 7px; margin: 0 0 17px; color: #aeb6c1; font-size: 10px; line-height: 1.55; }
+.details-credits div { display: grid; grid-template-columns: 48px 1fr; }
+.details-credits span { color: #737e8b; font-weight: 700; }
 .details-file { color: #727c89; font-size: 10px; overflow-wrap: anywhere; line-height: 1.6; padding: 10px; border: 1px solid var(--line); border-radius: 5px; background: rgba(255,255,255,.02); }
 .details-actions { display: flex; gap: 9px; margin-top: 18px; }
 .token-dialog { width: min(460px, 100%); position: relative; padding: 38px; border: 1px solid rgba(255,255,255,.1); border-radius: 12px; background: #12161c; box-shadow: 0 25px 100px rgba(0,0,0,.55); }
@@ -156,6 +159,10 @@ kbd { color: #798291; border: 1px solid var(--line); padding: 0 5px; border-radi
 .toast { position: fixed; z-index: 20; left: 50%; bottom: 28px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; padding: 10px 15px; border: 1px solid rgba(255,255,255,.12); border-radius: 7px; background: #1c2229; color: #e5e9ed; font-size: 11px; box-shadow: 0 8px 30px rgba(0,0,0,.35); transition: .2s; }
 .toast.visible { opacity: 1; transform: translate(-50%, 0); }
 .error-text { color: #ffb49a !important; }
+.trash-card { grid-column: 1 / -1; }
+.trash-row { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: #11151b; }
+.trash-actions { display: flex; gap: 8px; }
+.delete-forever { background: #2a1717; color: #ff9a8d; border: 1px solid rgba(255,148,124,.22); }
 
 @media (min-width: 1500px) { .movie-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 25px 18px; } }
 @media (max-width: 1150px) { .topbar { gap: 28px; padding-left: 4%; padding-right: 4%; } .hero, .library-section { padding-left: 4%; padding-right: 4%; } .footer { padding-left: 4%; padding-right: 4%; } .movie-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .folder-path { max-width: 190px; } }

@@ -12,6 +12,7 @@ const state = {
   featured: null,
   activeMovie: null,
   activeView: "discover",
+  trash: [],
   filter: "all",
   listLayout: false,
   saved: new Set(readStorage("local-cinema-saved", [])),
@@ -44,11 +45,6 @@ function showToast(message) {
   state.toastTimer = setTimeout(() => toast.classList.remove("visible"), 2500);
 }
 
-function closeTokenDialog() {
-  $("#tmdb-token").value = "";
-  $("#token-modal").classList.add("hidden");
-}
-
 function setStatus(message, isError = false) {
   $("#status-text").textContent = message;
   $("#status-text").classList.toggle("error-text", isError);
@@ -69,7 +65,14 @@ function visibleMovies() {
   if (state.activeView === "my-list") movies = movies.filter((movie) => state.saved.has(movie.id));
   if (state.query) {
     const query = state.query.toLowerCase();
-    movies = movies.filter((movie) => `${movie.title} ${movie.year} ${movie.fileName}`.toLowerCase().includes(query));
+    movies = movies.filter((movie) =>
+      [movie.title, movie.year, movie.fileName, ...(movie.genres || []), ...(movie.cast || []), ...(movie.crew || [])]
+        .join(" ").toLowerCase().includes(query)
+    );
+  }
+  if (state.filter.startsWith("genre:")) {
+    const genre = state.filter.slice(6).toLowerCase();
+    movies = movies.filter((movie) => (movie.genres || []).some((item) => item.toLowerCase() === genre));
   }
   if (state.filter === "recent") movies = [...movies].sort((a, b) => b.addedAt - a.addedAt);
   if (state.filter === "4k") movies = movies.filter((movie) => ["4K", "2160P"].includes(movie.quality));
@@ -79,6 +82,10 @@ function visibleMovies() {
 function render() {
   const movies = visibleMovies();
   grid.innerHTML = "";
+  if (state.activeView === "trash") {
+    renderTrash();
+    return;
+  }
   grid.classList.toggle("list-layout", state.listLayout);
   $("#movie-count").textContent = state.activeView === "my-list" || state.query || state.filter !== "all"
     ? String(movies.length)
@@ -101,6 +108,9 @@ function render() {
         <div class="poster-actions">
           <button class="poster-action play-card" title="Play film" aria-label="Play ${escapeHTML(movie.title)}">${playIcon()}</button>
           <button class="poster-action save-card ${state.saved.has(movie.id) ? "saved" : ""}" title="${state.saved.has(movie.id) ? "Remove from" : "Add to"} My list" aria-label="Save ${escapeHTML(movie.title)}">${bookmarkIcon(state.saved.has(movie.id))}</button>
+          <button class="poster-action delete-card" title="Move to Trash" aria-label="Move ${escapeHTML(movie.title)} to Trash">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
       </div>
       <div class="card-info">
@@ -109,7 +119,10 @@ function render() {
         <div class="card-subtitle">${escapeHTML(movie.size)}${movie.fileName ? ` · ${escapeHTML(extension(movie.fileName))}` : ""}</div>
       </div>`;
     card.addEventListener("click", (event) => {
-      if (event.target.closest(".save-card")) {
+      if (event.target.closest(".delete-card")) {
+        event.stopPropagation();
+        moveToTrash(movie);
+      } else if (event.target.closest(".save-card")) {
         event.stopPropagation();
         toggleSaved(movie);
       } else if (event.target.closest(".play-card")) {
@@ -137,6 +150,41 @@ function render() {
     $("#empty-title").textContent = state.movies.length ? "Your shelf is waiting." : "Your shelf is waiting.";
     $("#empty-copy").textContent = "Choose the folder where you keep your movies to bring your collection to life.";
     $("#empty-choose").classList.remove("hidden");
+  }
+}
+
+function renderTrash() {
+  grid.classList.remove("list-layout");
+  grid.classList.remove("hidden");
+  $("#empty-state").classList.add("hidden");
+  $("#section-title").textContent = "Trash";
+  $("#section-overline").textContent = "RECOVERABLE ITEMS";
+  $("#movie-count").textContent = String(state.trash.length);
+  grid.innerHTML = "";
+  state.trash.forEach((entry) => {
+    const card = document.createElement("article");
+    card.className = "movie-card trash-card";
+    card.innerHTML = `
+      <div class="trash-row">
+        <div>
+          <div class="card-title">${escapeHTML(entry.movie.title)}</div>
+          <div class="card-subtitle">${escapeHTML(entry.movie.fileName)} · deleted ${new Date(entry.deletedAt * 1000).toLocaleDateString()}</div>
+        </div>
+        <div class="trash-actions">
+          <button class="button button-quiet restore-trash">Restore</button>
+          <button class="button delete-forever">Delete forever</button>
+        </div>
+      </div>`;
+    card.querySelector(".restore-trash").addEventListener("click", () => restoreTrash(entry.id));
+    card.querySelector(".delete-forever").addEventListener("click", () => permanentDelete(entry.id));
+    grid.append(card);
+  });
+  if (state.trash.length === 0) {
+    grid.classList.add("hidden");
+    $("#empty-state").classList.remove("hidden");
+    $("#empty-title").textContent = "Trash is empty.";
+    $("#empty-copy").textContent = "Deleted films can be restored or permanently removed here.";
+    $("#empty-choose").classList.add("hidden");
   }
 }
 
@@ -176,6 +224,27 @@ function renderHero() {
   }
 }
 
+function renderGenreFilters() {
+  const genres = new Set();
+  state.movies.forEach((movie) => (movie.genres || []).forEach((genre) => genres.add(genre)));
+  document.querySelectorAll("[data-filter^='genre:']").forEach((button) => button.remove());
+  [...genres].sort().slice(0, 10).forEach((genre) => {
+    const button = document.createElement("button");
+    button.className = "filter-chip";
+    button.dataset.filter = `genre:${genre}`;
+    button.textContent = genre;
+    button.addEventListener("click", () => {
+      state.filter = button.dataset.filter;
+      document.querySelectorAll(".filter-chip").forEach((item) => item.classList.toggle("selected", item === button));
+      render();
+    });
+    $(".filter-row").append(button);
+  });
+  document.querySelectorAll(".filter-chip").forEach((item) => {
+    item.classList.toggle("selected", item.dataset.filter === state.filter);
+  });
+}
+
 function extension(fileName) {
   return fileName.split(".").pop()?.toUpperCase() || "VIDEO";
 }
@@ -201,6 +270,46 @@ function toggleSaved(movie) {
   if (state.activeMovie?.id === movie.id) updateSaveButton();
 }
 
+async function moveToTrash(movie) {
+  if (!confirm(`Move "${movie.title}" to Trash?`)) return;
+  try {
+    state.movies = await safeCall("MoveToTrash", movie.id);
+    state.trash = await safeCall("ListTrash");
+    state.featured = state.movies[0] || null;
+    renderGenreFilters();
+    renderHero();
+    render();
+    showToast("Moved to Trash");
+  } catch (error) {
+    showToast(error.message || "Could not move the film to Trash.");
+  }
+}
+
+async function restoreTrash(id) {
+  try {
+    state.trash = await safeCall("RestoreFromTrash", id);
+    state.movies = await safeCall("ListMovies");
+    state.featured = state.movies[0] || null;
+    renderGenreFilters();
+    renderHero();
+    render();
+    showToast("Restored to the library");
+  } catch (error) {
+    showToast(error.message || "Could not restore the film.");
+  }
+}
+
+async function permanentDelete(id) {
+  if (!confirm("Permanently delete this film? This cannot be undone.")) return;
+  try {
+    state.trash = await safeCall("DeletePermanently", id);
+    render();
+    showToast("Deleted permanently");
+  } catch (error) {
+    showToast(error.message || "Could not delete the film.");
+  }
+}
+
 function showDetails(movie) {
   state.activeMovie = movie;
   const art = $("#details-art");
@@ -209,6 +318,13 @@ function showDetails(movie) {
   $("#modal-title").textContent = movie.title;
   $("#details-meta").innerHTML = `${movie.year ? `${escapeHTML(movie.year)}<i class="meta-dot"></i>` : ""}<span class="quality-pill">${escapeHTML(movie.quality || "FILM")}</span><i class="meta-dot"></i><span>${escapeHTML(movie.size)}</span>`;
   $("#details-description").textContent = movie.overview || "Ready when you are. This film is stored in your local library and plays right here in Local Cinema.";
+  const genreText = (movie.genres || []).join(", ");
+  const castText = (movie.cast || []).join(", ");
+  const crewText = (movie.crew || []).join(", ");
+  $("#details-credits").innerHTML =
+    (genreText ? `<div><span>Genres</span>${escapeHTML(genreText)}</div>` : "") +
+    (castText ? `<div><span>Cast</span>${escapeHTML(castText)}</div>` : "") +
+    (crewText ? `<div><span>Crew</span>${escapeHTML(crewText)}</div>` : "");
   $("#details-file").textContent = movie.fileName;
   updateSaveButton();
   $("#details-modal").classList.remove("hidden");
@@ -278,7 +394,9 @@ async function loadLibrary(method = "ListMovies") {
   try {
     const movies = await safeCall(method);
     state.movies = Array.isArray(movies) ? movies : [];
+    state.trash = await safeCall("ListTrash");
     state.featured = state.movies.find((movie) => !state.watched[movie.id]) || state.movies[0] || null;
+    renderGenreFilters();
     renderHero();
     render();
     const folder = await safeCall("GetFolder");
@@ -297,15 +415,14 @@ async function updateOnlineDetails() {
   button.querySelector("span").textContent = "Searching…";
   try {
     if (!(await safeCall("HasTMDBToken"))) {
-      $("#token-modal").classList.remove("hidden");
-      $("#tmdb-token").focus();
-      setStatus("Enter your TMDB Read Access Token to continue.");
+      setStatus("Set TMDB_READ_ACCESS_TOKEN before starting Local Cinema.");
       return;
     }
     setStatus("Searching TMDB for matching posters and details…");
     const result = await safeCall("RefreshMetadata");
     state.movies = result.movies;
     state.featured = state.movies.find((movie) => !state.watched[movie.id]) || state.movies[0] || null;
+    renderGenreFilters();
     renderHero();
     render();
     setStatus(`${result.updated} updated · ${result.unmatched} not matched`);
@@ -331,6 +448,8 @@ function chooseFolder() {
     if (!movies) return;
     state.movies = movies;
     state.featured = state.movies[0] || null;
+    state.trash = await safeCall("ListTrash");
+    renderGenreFilters();
     renderHero();
     render();
     const folder = await safeCall("GetFolder");
@@ -350,28 +469,6 @@ $("#choose-folder").addEventListener("click", chooseFolder);
 $("#empty-choose").addEventListener("click", chooseFolder);
 $("#refresh").addEventListener("click", () => loadLibrary("RefreshLibrary"));
 $("#fetch-metadata").addEventListener("click", updateOnlineDetails);
-$("#change-token").addEventListener("click", () => {
-  $("#token-modal").classList.remove("hidden");
-  $("#tmdb-token").focus();
-});
-$("#close-token").addEventListener("click", closeTokenDialog);
-$("#token-modal").addEventListener("click", (event) => {
-  if (event.target === $("#token-modal")) closeTokenDialog();
-});
-$("#token-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const submit = $("#token-submit");
-  submit.disabled = true;
-  try {
-    await safeCall("SetTMDBToken", $("#tmdb-token").value.trim());
-    closeTokenDialog();
-    await updateOnlineDetails();
-  } catch (error) {
-    setStatus(error.message || "Could not set the TMDB token.", true);
-  } finally {
-    submit.disabled = false;
-  }
-});
 
 $("#video-player").addEventListener("timeupdate", (event) => savePlaybackPosition(event.currentTarget));
 $("#video-player").addEventListener("pause", (event) => savePlaybackPosition(event.currentTarget));
@@ -419,7 +516,6 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (!$("#player-modal").classList.contains("hidden")) closePlayer();
     $("#details-modal").classList.add("hidden");
-    closeTokenDialog();
   }
   if (event.key === "/" && document.activeElement.tagName !== "INPUT") {
     event.preventDefault();

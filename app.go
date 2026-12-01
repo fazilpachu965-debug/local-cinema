@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -44,18 +45,29 @@ var (
 )
 
 type Movie struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Year        string `json:"year"`
-	Quality     string `json:"quality"`
-	FileName    string `json:"fileName"`
-	Size        string `json:"size"`
-	AddedAt     int64  `json:"addedAt"`
-	PosterURL   string `json:"posterUrl"`
-	BackdropURL string `json:"backdropUrl"`
-	Overview    string `json:"overview"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Year        string   `json:"year"`
+	Quality     string   `json:"quality"`
+	FileName    string   `json:"fileName"`
+	Size        string   `json:"size"`
+	AddedAt     int64    `json:"addedAt"`
+	PosterURL   string   `json:"posterUrl"`
+	BackdropURL string   `json:"backdropUrl"`
+	Overview    string   `json:"overview"`
+	Genres      []string `json:"genres"`
+	Cast        []string `json:"cast"`
+	Crew        []string `json:"crew"`
 	mediaPath   string
 	poster      string
+}
+
+type TrashEntry struct {
+	ID           string `json:"id"`
+	OriginalPath string `json:"originalPath"`
+	TrashPath    string `json:"trashPath"`
+	DeletedAt    int64  `json:"deletedAt"`
+	Movie        Movie  `json:"movie"`
 }
 
 type librarySettings struct {
@@ -73,6 +85,7 @@ type App struct {
 	settingsErr    string
 	metadataErr    string
 	metadata       map[string]movieMetadata
+	trash          []TrashEntry
 	tmdbAPIURL     string
 	tmdbToken      string
 }
@@ -88,6 +101,10 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.folder = a.defaultFolder()
+	if err := a.loadTrash(); err != nil {
+		log.Printf("read trash: %v", err)
+		a.settingsErr = fmt.Sprintf("Could not read trash: %v", err)
+	}
 	saved, settingsErr := a.readSettings()
 	if settingsErr != nil && !errors.Is(settingsErr, os.ErrNotExist) {
 		log.Printf("read library settings: %v", settingsErr)
@@ -186,6 +203,9 @@ func (a *App) ListMovies() []Movie {
 			result[i].PosterURL = metadata.PosterURL
 			result[i].BackdropURL = metadata.BackdropURL
 			result[i].Overview = metadata.Overview
+			result[i].Genres = metadata.Genres
+			result[i].Cast = metadata.Cast
+			result[i].Crew = metadata.Crew
 		}
 		if result[i].PosterURL == "" && a.movies[i].poster != "" {
 			result[i].PosterURL = a.mediaURL + "/poster/" + result[i].ID
@@ -245,6 +265,153 @@ func (a *App) RefreshLibrary() ([]Movie, error) {
 	return a.ListMovies(), nil
 }
 
+func (a *App) trashPath() (string, error) {
+	settings, err := a.settingsPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(settings), "trash"), nil
+}
+
+func (a *App) trashManifestPath() (string, error) {
+	settings, err := a.settingsPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(settings), "trash.json"), nil
+}
+
+func (a *App) loadTrash() error {
+	path, err := a.trashManifestPath()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			a.trash = []TrashEntry{}
+			return nil
+		}
+		return err
+	}
+	return json.Unmarshal(data, &a.trash)
+}
+
+func (a *App) saveTrash() error {
+	path, err := a.trashManifestPath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(a.trash)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+func copyFile(source, destination string) error {
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return err
+	}
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(output, input)
+	closeErr := output.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}
+
+func (a *App) MoveToTrash(id string) ([]Movie, error) {
+	movie := a.findMovie(id)
+	if movie == nil {
+		return nil, fmt.Errorf("movie %q is no longer in the library", id)
+	}
+	trashDir, err := a.trashPath()
+	if err != nil {
+		return nil, err
+	}
+	trashFile := filepath.Join(trashDir, id+"-"+filepath.Base(movie.mediaPath))
+	if err := copyFile(movie.mediaPath, trashFile); err != nil {
+		return nil, fmt.Errorf("copy movie to trash: %w", err)
+	}
+	if err := os.Remove(movie.mediaPath); err != nil {
+		os.Remove(trashFile)
+		return nil, fmt.Errorf("remove movie from library: %w", err)
+	}
+	publicMovie := *movie
+	publicMovie.mediaPath = ""
+	publicMovie.poster = ""
+	a.trash = append(a.trash, TrashEntry{
+		ID: id, OriginalPath: movie.mediaPath, TrashPath: trashFile,
+		DeletedAt: time.Now().Unix(), Movie: publicMovie,
+	})
+	if err := a.saveTrash(); err != nil {
+		return nil, fmt.Errorf("save trash: %w", err)
+	}
+	if err := a.scanFolder(a.folder); err != nil {
+		log.Printf("rescan after trash: %v", err)
+	}
+	return a.ListMovies(), nil
+}
+
+func (a *App) ListTrash() []TrashEntry {
+	result := make([]TrashEntry, len(a.trash))
+	copy(result, a.trash)
+	return result
+}
+
+func (a *App) RestoreFromTrash(id string) ([]TrashEntry, error) {
+	for i, entry := range a.trash {
+		if entry.ID != id {
+			continue
+		}
+		if err := copyFile(entry.TrashPath, entry.OriginalPath); err != nil {
+			return nil, fmt.Errorf("restore movie: %w", err)
+		}
+		if err := os.Remove(entry.TrashPath); err != nil {
+			return nil, fmt.Errorf("remove restored trash copy: %w", err)
+		}
+		a.trash = append(a.trash[:i], a.trash[i+1:]...)
+		if err := a.saveTrash(); err != nil {
+			return nil, fmt.Errorf("save trash: %w", err)
+		}
+		if err := a.scanFolder(a.folder); err != nil {
+			return nil, fmt.Errorf("rescan restored library: %w", err)
+		}
+		return a.ListTrash(), nil
+	}
+	return nil, fmt.Errorf("trash item %q was not found", id)
+}
+
+func (a *App) DeletePermanently(id string) ([]TrashEntry, error) {
+	for i, entry := range a.trash {
+		if entry.ID != id {
+			continue
+		}
+		if err := os.Remove(entry.TrashPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("permanently delete movie: %w", err)
+		}
+		a.trash = append(a.trash[:i], a.trash[i+1:]...)
+		if err := a.saveTrash(); err != nil {
+			return nil, fmt.Errorf("save trash: %w", err)
+		}
+		return a.ListTrash(), nil
+	}
+	return nil, fmt.Errorf("trash item %q was not found", id)
+}
+
 func (a *App) scanFolder(folder string) (scanErr error) {
 	defer func() {
 		if scanErr != nil {
@@ -270,6 +437,10 @@ func (a *App) scanFolder(folder string) (scanErr error) {
 	}
 	groups := make(map[string]candidate)
 	posters := make(map[string]string)
+	trashed := make(map[string]bool)
+	for _, entry := range a.trash {
+		trashed[filepath.Clean(entry.OriginalPath)] = true
+	}
 	var walkFailures []string
 	walkErr := filepath.WalkDir(absFolder, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -304,6 +475,9 @@ func (a *App) scanFolder(folder string) (scanErr error) {
 			return nil
 		}
 		if !videoExtensions[ext] {
+			return nil
+		}
+		if trashed[filepath.Clean(path)] {
 			return nil
 		}
 		group := filepath.Dir(path)

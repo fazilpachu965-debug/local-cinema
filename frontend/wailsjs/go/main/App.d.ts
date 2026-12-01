@@ -12,12 +12,18 @@ export function ListMovies():Promise<Array<main.Movie>>;
 
 export function MediaURL(arg1:string):Promise<string>;
 
+export function MoveToTrash(arg1:string):Promise<Array<main.Movie>>;
+
+export function ListTrash():Promise<Array<main.TrashEntry>>;
+
+export function RestoreFromTrash(arg1:string):Promise<Array<main.TrashEntry>>;
+
+export function DeletePermanently(arg1:string):Promise<Array<main.TrashEntry>>;
+
 export function PlayInMPV(arg1:string):Promise<boolean>;
 
 export function RefreshLibrary():Promise<Array<main.Movie>>;
 
 export function RefreshMetadata():Promise<main.MetadataRefreshResult>;
-
-export function SetTMDBToken(arg1:string):Promise<void>;
 
 export function StartupError():Promise<string>;

@@ -114,20 +114,6 @@ func TestRefreshMetadataRequiresReadAccessToken(t *testing.T) {
 	}
 }
 
-func TestTMDBTokenCanBeConfiguredInMemory(t *testing.T) {
-	t.Setenv("TMDB_READ_ACCESS_TOKEN", "")
-	app := NewApp()
-	if app.HasTMDBToken() {
-		t.Fatal("unexpected TMDB token")
-	}
-	if err := app.SetTMDBToken("  test-token  "); err != nil {
-		t.Fatal(err)
-	}
-	if !app.HasTMDBToken() {
-		t.Fatal("configured token was not available in memory")
-	}
-}
-
 func TestRefreshMetadataCachesResultsAndUpdatesMovies(t *testing.T) {
 	t.Setenv("TMDB_READ_ACCESS_TOKEN", "test-token")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -159,5 +145,35 @@ func TestRefreshMetadataCachesResultsAndUpdatesMovies(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Clean(cachePath)); err != nil {
 		t.Fatalf("metadata cache was not written: %v", err)
+	}
+}
+
+func TestLookupTMDBPeopleReturnsGenresCastAndCrew(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/movie/42":
+			_, _ = w.Write([]byte(`{"genres":[{"id":18,"name":"Drama"},{"id":53,"name":"Thriller"}]}`))
+		case "/movie/42/credits":
+			_, _ = w.Write([]byte(`{"cast":[{"id":1,"name":"Alice"},{"id":2,"name":"Bob"}],"crew":[{"id":3,"name":"Carol","job":"Director"},{"id":4,"name":"Dave","job":"Writer"}]}`))
+		default:
+			t.Errorf("unexpected TMDB people path %q", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	genres, cast, crew, err := lookupTMDBPeople(context.Background(), server.Client(), server.URL, "test-token", 42, "movie")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(genres) != 2 || genres[0] != "Drama" || genres[1] != "Thriller" {
+		t.Fatalf("unexpected genres: %v", genres)
+	}
+	if len(cast) != 2 || cast[0] != "Alice" || cast[1] != "Bob" {
+		t.Fatalf("unexpected cast: %v", cast)
+	}
+	if len(crew) != 2 || crew[0] != "Carol" || crew[1] != "Dave" {
+		t.Fatalf("unexpected crew: %v", crew)
 	}
 }

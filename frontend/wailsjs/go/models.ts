@@ -11,6 +11,9 @@ export namespace main {
 	    posterUrl: string;
 	    backdropUrl: string;
 	    overview: string;
+	    genres: string[];
+	    cast: string[];
+	    crew: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new Movie(source);
@@ -28,6 +31,33 @@ export namespace main {
 	        this.posterUrl = source["posterUrl"];
 	        this.backdropUrl = source["backdropUrl"];
 	        this.overview = source["overview"];
+	        this.genres = source["genres"];
+	        this.cast = source["cast"];
+	        this.crew = source["crew"];
+	    }
+	}
+	export class TrashEntry {
+	    id: string;
+	    originalPath: string;
+	    trashPath: string;
+	    deletedAt: number;
+	    movie: Movie;
+
+	    static createFrom(source: any = {}) {
+	        return new TrashEntry(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.originalPath = source["originalPath"];
+	        this.trashPath = source["trashPath"];
+	        this.deletedAt = source["deletedAt"];
+	        this.movie = this.convertValue(source["movie"], Movie);
+	    }
+
+	    convertValue(a: any, classs: any): any {
+	        return a ? new classs(a) : a;
 	    }
 	}
 	export class MetadataRefreshResult {

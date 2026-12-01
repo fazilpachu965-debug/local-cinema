@@ -22,6 +22,22 @@ export function MediaURL(arg1) {
   return window['go']['main']['App']['MediaURL'](arg1);
 }
 
+export function MoveToTrash(arg1) {
+  return window['go']['main']['App']['MoveToTrash'](arg1);
+}
+
+export function ListTrash() {
+  return window['go']['main']['App']['ListTrash']();
+}
+
+export function RestoreFromTrash(arg1) {
+  return window['go']['main']['App']['RestoreFromTrash'](arg1);
+}
+
+export function DeletePermanently(arg1) {
+  return window['go']['main']['App']['DeletePermanently'](arg1);
+}
+
 export function PlayInMPV(arg1) {
   return window['go']['main']['App']['PlayInMPV'](arg1);
 }
@@ -32,10 +48,6 @@ export function RefreshLibrary() {
 
 export function RefreshMetadata() {
   return window['go']['main']['App']['RefreshMetadata']();
-}
-
-export function SetTMDBToken(arg1) {
-  return window['go']['main']['App']['SetTMDBToken'](arg1);
 }
 
 export function StartupError() {
