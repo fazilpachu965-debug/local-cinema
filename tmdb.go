@@ -71,6 +71,15 @@ func (a *App) HasTMDBToken() bool {
 	return normalizeTMDBToken(a.tmdbToken) != "" || normalizeTMDBToken(os.Getenv("TMDB_READ_ACCESS_TOKEN")) != ""
 }
 
+func (a *App) SetTMDBToken(token string) error {
+	token = normalizeTMDBToken(token)
+	if token == "" {
+		return errors.New("paste a TMDB read access token to continue")
+	}
+	a.tmdbToken = token
+	return nil
+}
+
 func normalizeTMDBToken(token string) string {
 	token = strings.TrimSpace(token)
 	if len(token) >= len("Bearer ") && strings.EqualFold(token[:len("Bearer ")], "Bearer ") {

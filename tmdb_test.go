@@ -149,6 +149,22 @@ func TestRefreshMetadataRequiresReadAccessToken(t *testing.T) {
 	}
 }
 
+func TestSetTMDBTokenNormalizesBearerPrefixAndRequiresValue(t *testing.T) {
+	app := NewApp()
+	if err := app.SetTMDBToken("  Bearer pasted-token  "); err != nil {
+		t.Fatal(err)
+	}
+	if app.tmdbToken != "pasted-token" || !app.HasTMDBToken() {
+		t.Fatalf("token was not normalized and stored in memory: %q", app.tmdbToken)
+	}
+	if err := app.SetTMDBToken("  "); err == nil {
+		t.Fatal("SetTMDBToken accepted an empty value")
+	}
+	if app.tmdbToken != "pasted-token" {
+		t.Fatalf("empty token replaced the current token: %q", app.tmdbToken)
+	}
+}
+
 func TestRefreshMetadataCachesResultsAndUpdatesMovies(t *testing.T) {
 	t.Setenv("TMDB_READ_ACCESS_TOKEN", "test-token")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())

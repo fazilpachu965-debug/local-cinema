@@ -8,6 +8,8 @@ export function GetFolder():Promise<string>;
 
 export function HasTMDBToken():Promise<boolean>;
 
+export function SetTMDBToken(arg1:string):Promise<void>;
+
 export function ListMovies():Promise<Array<main.Movie>>;
 
 export function MediaURL(arg1:string):Promise<string>;

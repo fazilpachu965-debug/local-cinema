@@ -17,6 +17,6 @@ When MPV is installed, **Play film** opens the selected file in MPV and MPV save
 
 ## Online movie details
 
-For non-commercial personal use, set `TMDB_READ_ACCESS_TOKEN` before starting the app. The app does not request or save the token through its interface. Only movie titles and years are sent to TMDB's API; no file paths or video data are sent. Results are cached in your user config directory. The token stays in memory and is not saved to disk.
+For non-commercial personal use, click **Online details** and paste your TMDB API Read Access Token, or set `TMDB_READ_ACCESS_TOKEN` before starting the app. A pasted token stays in memory for the current session and is not saved to disk. Only movie titles are sent to TMDB's API; no file paths or video data are sent. Results are cached in your user config directory.
 
 TMDB requires attribution. This product uses the TMDB API but is not endorsed or certified by TMDB.

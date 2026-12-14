@@ -422,13 +422,15 @@ async function loadLibrary(method = "ListMovies") {
 
 async function updateOnlineDetails() {
   const button = $("#fetch-metadata");
-  button.disabled = true;
-  button.querySelector("span").textContent = "Searching…";
   try {
     if (!(await safeCall("HasTMDBToken"))) {
-      setStatus("Set TMDB_READ_ACCESS_TOKEN before starting Local Cinema.");
+      $("#token-error").textContent = "Get a Read Access Token from your TMDB account settings.";
+      $("#token-modal").classList.remove("hidden");
+      $("#tmdb-token").focus();
       return;
     }
+    button.disabled = true;
+    button.querySelector("span").textContent = "Searching…";
     setStatus("Searching TMDB for matching posters and details…");
     const result = await safeCall("RefreshMetadata");
     state.movies = result.movies;
@@ -452,6 +454,34 @@ async function updateOnlineDetails() {
     button.querySelector("span").textContent = "Online details";
   }
 }
+
+function closeTokenDialog() {
+  $("#tmdb-token").value = "";
+  $("#token-error").textContent = "Get a Read Access Token from your TMDB account settings.";
+  $("#token-modal").classList.add("hidden");
+}
+
+$("#token-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = $("#tmdb-token");
+  const token = input.value;
+  input.value = "";
+  $("#token-error").textContent = "";
+  try {
+    await safeCall("SetTMDBToken", token);
+    closeTokenDialog();
+    await updateOnlineDetails();
+  } catch (error) {
+    $("#token-error").textContent = error.message || "Could not use that TMDB token.";
+    input.focus();
+  }
+});
+
+$("#close-token").addEventListener("click", closeTokenDialog);
+$("#cancel-token").addEventListener("click", closeTokenDialog);
+$("#token-modal").addEventListener("click", (event) => {
+  if (event.target === $("#token-modal")) closeTokenDialog();
+});
 
 function chooseFolder() {
   setStatus("Opening folder picker…");
@@ -527,6 +557,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (!$("#player-modal").classList.contains("hidden")) closePlayer();
     $("#details-modal").classList.add("hidden");
+    closeTokenDialog();
   }
   if (event.key === "/" && document.activeElement.tagName !== "INPUT") {
     event.preventDefault();

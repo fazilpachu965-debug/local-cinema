@@ -14,6 +14,10 @@ export function HasTMDBToken() {
   return window['go']['main']['App']['HasTMDBToken']();
 }
 
+export function SetTMDBToken(arg1) {
+  return window['go']['main']['App']['SetTMDBToken'](arg1);
+}
+
 export function ListMovies() {
   return window['go']['main']['App']['ListMovies']();
 }
