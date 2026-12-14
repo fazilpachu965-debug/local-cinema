@@ -68,10 +68,19 @@ type tmdbDetails struct {
 }
 
 func (a *App) HasTMDBToken() bool {
-	return strings.TrimSpace(a.tmdbToken) != "" || strings.TrimSpace(os.Getenv("TMDB_READ_ACCESS_TOKEN")) != ""
+	return normalizeTMDBToken(a.tmdbToken) != "" || normalizeTMDBToken(os.Getenv("TMDB_READ_ACCESS_TOKEN")) != ""
+}
+
+func normalizeTMDBToken(token string) string {
+	token = strings.TrimSpace(token)
+	if len(token) >= len("Bearer ") && strings.EqualFold(token[:len("Bearer ")], "Bearer ") {
+		token = strings.TrimSpace(token[len("Bearer "):])
+	}
+	return token
 }
 
 func lookupTMDB(ctx context.Context, client *http.Client, baseURL, token string, movie Movie) (movieMetadata, bool, error) {
+	token = normalizeTMDBToken(token)
 	targetTitle := normalizeMovieTitle(movie.Title)
 	for _, searchType := range []string{"movie", "tv"} {
 		endpoint, err := url.Parse(strings.TrimRight(baseURL, "/") + "/search/" + searchType)
@@ -93,12 +102,12 @@ func lookupTMDB(ctx context.Context, client *http.Client, baseURL, token string,
 			return movieMetadata{}, false, fmt.Errorf("request TMDB %s metadata: %w", searchType, err)
 		}
 
+		if response.StatusCode != http.StatusOK {
+			return movieMetadata{}, false, tmdbHTTPError(response)
+		}
 		var results tmdbSearchResponse
 		decodeErr := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&results)
 		closeErr := response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			return movieMetadata{}, false, fmt.Errorf("TMDB returned HTTP %d", response.StatusCode)
-		}
 		if decodeErr != nil {
 			return movieMetadata{}, false, fmt.Errorf("decode TMDB response: %w", decodeErr)
 		}
@@ -153,11 +162,12 @@ func lookupTMDB(ctx context.Context, client *http.Client, baseURL, token string,
 				BackdropURL: tmdbImage(best.BackdropPath, "w1280"),
 			}
 			genres, cast, crew, err := lookupTMDBPeople(ctx, client, baseURL, token, best.ID, searchType)
-			if err == nil {
-				metadata.Genres = genres
-				metadata.Cast = cast
-				metadata.Crew = crew
+			if err != nil {
+				return metadata, true, fmt.Errorf("fetch TMDB details for %q: %w", movie.Title, err)
 			}
+			metadata.Genres = genres
+			metadata.Cast = cast
+			metadata.Crew = crew
 			return metadata, true, nil
 		}
 	}
@@ -208,11 +218,28 @@ func tmdbRequestJSON(ctx context.Context, client *http.Client, endpoint, token s
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("TMDB returned HTTP %d", response.StatusCode)
+		return tmdbHTTPError(response)
 	}
+	defer response.Body.Close()
 	return json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(target)
+}
+
+func tmdbHTTPError(response *http.Response) error {
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, 4<<10))
+	closeErr := response.Body.Close()
+	message := strings.TrimSpace(string(body))
+	err := fmt.Errorf("TMDB returned HTTP %d", response.StatusCode)
+	if message != "" {
+		err = fmt.Errorf("%w: %s", err, message)
+	}
+	if readErr != nil {
+		return fmt.Errorf("%w (read error response: %v)", err, readErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("%w (close error response: %v)", err, closeErr)
+	}
+	return err
 }
 
 func lookupTMDBPeople(ctx context.Context, client *http.Client, baseURL, token string, id int64, searchType string) ([]string, []string, []string, error) {
@@ -267,9 +294,9 @@ func lookupTMDBPeople(ctx context.Context, client *http.Client, baseURL, token s
 }
 
 func (a *App) RefreshMetadata() (MetadataRefreshResult, error) {
-	token := strings.TrimSpace(a.tmdbToken)
+	token := normalizeTMDBToken(a.tmdbToken)
 	if token == "" {
-		token = strings.TrimSpace(os.Getenv("TMDB_READ_ACCESS_TOKEN"))
+		token = normalizeTMDBToken(os.Getenv("TMDB_READ_ACCESS_TOKEN"))
 	}
 	if token == "" {
 		return MetadataRefreshResult{}, errors.New("set TMDB_READ_ACCESS_TOKEN and restart Local Cinema to fetch online metadata")
@@ -284,6 +311,9 @@ func (a *App) RefreshMetadata() (MetadataRefreshResult, error) {
 		}
 		metadata, found, err := lookupTMDB(context.Background(), client, a.tmdbAPIURL, token, movie)
 		if err != nil {
+			if found {
+				a.metadata[movie.ID] = metadata
+			}
 			if saveErr := a.saveMetadata(); saveErr != nil {
 				return result, fmt.Errorf("lookup %q: %w (also couldn't save cache: %v)", movie.Title, err, saveErr)
 			}

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -67,6 +68,40 @@ func TestLookupTMDBDoesNotMatchDifferentTitles(t *testing.T) {
 	}
 	if found {
 		t.Fatal("unexpected title match")
+	}
+}
+
+func TestLookupTMDBReportsDetailsErrorsAndAcceptsBearerToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected Authorization header %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/search/movie":
+			_, _ = w.Write([]byte(`{"results":[{"id":42,"title":"A Film","original_title":"A Film","release_date":"2022-03-04","overview":"A quiet drama","poster_path":"/poster.jpg"}]}`))
+		case "/movie/42":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"status_message":"Read access token is invalid"}`))
+		default:
+			t.Errorf("unexpected TMDB path %q", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	metadata, found, err := lookupTMDB(context.Background(), server.Client(), server.URL, "Bearer test-token", Movie{
+		Title: "A Film",
+		Year:  "2022",
+	})
+	if !found || err == nil {
+		t.Fatalf("expected a matching movie and a details error; found=%v err=%v", found, err)
+	}
+	if !strings.Contains(err.Error(), "HTTP 401") || !strings.Contains(err.Error(), "Read access token is invalid") {
+		t.Fatalf("details error did not include TMDB response: %v", err)
+	}
+	if metadata.Overview != "A quiet drama" || metadata.PosterURL == "" {
+		t.Fatalf("expected search metadata to be retained: %+v", metadata)
 	}
 }
 
